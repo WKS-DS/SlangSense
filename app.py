@@ -8,29 +8,23 @@ It needs the fine-tuned adapter from notebook 05 in models.nosync/lora_adapter/ 
 import html
 import logging
 import time
-from pathlib import Path
 
 # Hide a harmless notice from torch saying a feature we don't use isn't supported on macOS
 logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").addFilter(lambda record: False)
 import gradio as gr
 import pandas as pd
-import torch
-from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer, pipeline
+from transformers import AutoTokenizer, pipeline
 from transformers.utils import logging as transformers_logging
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
 from src.evaluate import load_preds, load_test
 from src.labels import CRYPTOBERT_LABELS, FINBERT_LABELS, parse_reply, vader_label
-from src.prompts import ask_llm_with_probabilities, use_greedy_decoding
+from src.prompts import ask_llm_with_probabilities
+from src.qwen import ADAPTER_DIR, QWEN, load_base_model, load_finetuned_model
 from src.slang import MEANINGS, PLAIN, SLANG_RE, clean_term, find_slang, translate_slang
 
 transformers_logging.set_verbosity_error()  # hide notices about weights the classifiers don't use
 transformers_logging.disable_progress_bar()
-
-QWEN = "Qwen/Qwen2.5-1.5B-Instruct"
-ADAPTER_DIR = Path(__file__).resolve().parent / "models.nosync" / "lora_adapter"
-DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"  # MPS is the Apple Silicon GPU
 
 # The models in the verdict table, and the name of each one's stored test-set predictions in results/
 MODELS = {
@@ -65,22 +59,20 @@ vader = SentimentIntensityAnalyzer()
 finbert = pipeline("text-classification", model="ProsusAI/finbert")
 cryptobert = pipeline("text-classification", model="ElKulako/cryptobert")
 
+# Two copies of Qwen, each set up exactly as it was evaluated (see src/qwen.py):
+# the base model in 16 bits (notebook 04), and the fine-tune on 4-bit-rounded weights (notebook 05)
 tokenizer = AutoTokenizer.from_pretrained(QWEN)
-base_model = AutoModelForCausalLM.from_pretrained(QWEN, dtype=torch.bfloat16).to(DEVICE)
-# Put the LoRA adapter on top of the base model. The adapter can be switched off,
-# so this one copy of Qwen is both the base model and the fine-tuned one.
-qwen = PeftModel.from_pretrained(base_model, ADAPTER_DIR)
-qwen.eval()  # inference only, no training
-use_greedy_decoding(qwen)
+base_model = load_base_model()
+finetuned_model = load_finetuned_model()
 
 
 # ---------------------------------------------------------------------------
 # 2. Run the models on one post
 # ---------------------------------------------------------------------------
 
-def ask_qwen(text, few_shot=False):
-    """Ask Qwen about one post. Returns the label, the raw reply and the probability of each label."""
-    reply, probabilities = ask_llm_with_probabilities(qwen, tokenizer, text, few_shot)
+def ask_qwen(model, text, few_shot=False):
+    """Ask a copy of Qwen about one post. Returns the label, the raw reply and the probability of each label."""
+    reply, probabilities = ask_llm_with_probabilities(model, tokenizer, text, few_shot)
     return parse_reply(reply), reply, probabilities
 
 
@@ -93,10 +85,10 @@ def run_models(text):
     finbert_out = finbert(text, truncation=True)[0]
     cryptobert_out = cryptobert(text, truncation=True, max_length=128)[0]  # CryptoBERT reads up to 128 tokens
 
-    with qwen.disable_adapter():  # adapter off: the untrained base model
-        fewshot_label, fewshot_reply, fewshot_probs = ask_qwen(text, few_shot=True)
-        _, _, zeroshot_probs = ask_qwen(text)
-    lora_label, lora_reply, lora_probs = ask_qwen(text)  # adapter back on: the fine-tuned model
+    fewshot_label, fewshot_reply, fewshot_probs = ask_qwen(base_model, text, few_shot=True)
+    lora_label, lora_reply, lora_probs = ask_qwen(finetuned_model, text)
+    with finetuned_model.disable_adapter():  # the same 4-bit copy with the adapter switched off
+        _, _, adapter_off_probs = ask_qwen(finetuned_model, text)
 
     verdicts = {
         "VADER": (vader_label(compound), f"compound score {compound:+.2f}"),
@@ -105,7 +97,7 @@ def run_models(text):
         "Qwen, few-shot (base)": (fewshot_label, f'replied "{fewshot_reply}"'),
         "Qwen, fine-tuned (LoRA)": (lora_label, f'replied "{lora_reply}"'),
     }
-    probabilities = {"few-shot": fewshot_probs, "adapter off": zeroshot_probs, "adapter on": lora_probs}
+    probabilities = {"few-shot": fewshot_probs, "adapter off": adapter_off_probs, "adapter on": lora_probs}
     return verdicts, probabilities
 
 
@@ -269,7 +261,7 @@ with gr.Blocks(title="SlangSense demo") as demo:
             gr.Markdown(
                 "## How sure is the LLM?\n"
                 "Probabilities come from the model's scores for the first word of its reply. "
-                "Adapter OFF is the untrained base model and adapter ON is the fine-tune. They get the same post and the same "
+                "Adapter OFF and ON use the same 4-bit copy of Qwen the fine-tune was trained on, the same post and the same "
                 "prompt, so the adapter is the only difference."
             )
             with gr.Row():
