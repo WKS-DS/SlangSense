@@ -4,11 +4,13 @@ version = "0.1.0"
 description = "Fine-tuning small open-weight LLMs to read crypto sentiment and slang"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "gradio>=6.33.0",
     "huggingface-hub>=2.4.0",
     "matplotlib>=3.11.2",
     "numpy>=2.4.6",
     "openpyxl>=3.1.5",
     "pandas>=3.1.0",
+    "peft==0.21.2",
     "torch>=2.15.0",
     "transformers>=5.22.2",
     "vadersentiment>=3.3.2",
