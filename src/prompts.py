@@ -1,8 +1,10 @@
 """The LLM prompt and how replies are generated.
 
-Zero-shot, few-shot, the fine-tune (Stage 5) and local inference (Stage 7) all use this file,
+Zero-shot, few-shot, the fine-tune (Stage 5) and the demo app (Stage 7) all use this file,
 so every LLM result comes from the same prompt and the same decoding.
 """
+
+from src.labels import LABELS
 
 SYSTEM_PROMPT = "You classify the sentiment of crypto social media posts."
 
@@ -54,9 +56,32 @@ def use_greedy_decoding(model):
 
 def ask_llm(model, tokenizer, text, few_shot=False):
     """Ask the LLM to label one post. Returns its raw reply."""
+    reply, _ = ask_llm_with_probabilities(model, tokenizer, text, few_shot)
+    return reply
+
+
+def ask_llm_with_probabilities(model, tokenizer, text, few_shot=False):
+    """Ask the LLM to label one post. Returns its raw reply and its probability for each label."""
     messages = build_messages(text, few_shot)
     prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
     inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
-    output = model.generate(**inputs)
-    new_tokens = output[0, inputs["input_ids"].shape[1]:]  # generate returns the prompt + the reply
-    return tokenizer.decode(new_tokens, skip_special_tokens=True)
+    # output_logits also returns the model's scores for every token it picked
+    output = model.generate(**inputs, output_logits=True, return_dict_in_generate=True)
+    new_tokens = output.sequences[0, inputs["input_ids"].shape[1]:]  # generate returns the prompt + the reply
+    reply = tokenizer.decode(new_tokens, skip_special_tokens=True)
+    return reply, label_probabilities(output.logits[0][0], tokenizer)
+
+
+def label_probabilities(first_token_scores, tokenizer):
+    """Turn the model's scores for the first token of its reply into a probability for each label.
+
+    Each label counts in lowercase and capitalized, because the untrained model often answers
+    "Bullish". Bullish starts with "bull" or "B", bearish with "bear" or "Bear", and neutral with
+    "neutral" or "Neutral". The three probabilities are rescaled to add up to 1.
+    """
+    probs = first_token_scores.float().softmax(dim=-1)  # one probability per token in the vocabulary
+    totals = {}
+    for label in LABELS:
+        first_tokens = {tokenizer.encode(word)[0] for word in [label, label.capitalize()]}
+        totals[label] = sum(probs[token].item() for token in first_tokens)
+    return {label: total / sum(totals.values()) for label, total in totals.items()}
