@@ -1,6 +1,7 @@
 """The one scoring path: every model's predictions are scored here, on the same test set.
 
 Each model writes results/preds_<model>.csv with two columns, post_id and pred_label.
+The check set that notebook 05b uses to vet the teacher model is scored here too (check_scores).
 """
 
 from pathlib import Path
@@ -13,6 +14,8 @@ from src.labels import INVALID, LABELS, parse_reply
 ROOT = Path(__file__).resolve().parents[1]
 TEST_PATH = ROOT / "data" / "test_hand_labeled.csv"
 RESULTS_DIR = ROOT / "results"
+CHECK_PATH = ROOT / "data" / "check_hand_labeled.csv"
+CHECK_PREDS_PATH = RESULTS_DIR / "check_preds.csv"
 
 # Results are reported for all posts, and separately by the hand slang flag.
 GROUPS = {"all": None, "slang-heavy": 1, "plain": 0}
@@ -150,3 +153,15 @@ def score_table(models, truth="label"):
                 "invalid_rate": scores["invalid_rate"],
             })
     return pd.DataFrame(rows)
+
+
+def check_scores(model):
+    """Score one model on the 150-post check set from notebook 05a, used only to vet the teacher.
+
+    results/check_preds.csv holds every model's answers on the check set, one row per post and model.
+    """
+    check = pd.read_csv(CHECK_PATH)
+    preds = pd.read_csv(CHECK_PREDS_PATH, keep_default_na=False)  # keep_default_na: an empty reply stays ""
+    merged = check.merge(preds[preds["model"] == model], on="post_id")
+    assert len(merged) == len(check), f"{model}: {len(check) - len(merged)} check posts have no prediction"
+    return score_posts(merged["label"], merged["pred_label"])
