@@ -3,13 +3,13 @@
 Two copies are needed, because the base model and the fine-tune were evaluated in different setups:
 
 - Notebook 04 ran the base model with 16-bit (bfloat16) weights on the Mac.
-- Notebook 05 trained and ran the fine-tune on Colab with the base weights stored in 4 bits (NF4). The
-  adapter learned its corrections on top of those rounded weights, and on the unrounded model it gives
-  different answers on about a third of the test posts (notebook 07).
+- Notebook 05c trained and ran the fine-tune (on the teacher's labels) on Colab with the base weights
+  stored in 4 bits (NF4). The adapter learned its corrections on top of those rounded weights, so on the
+  unrounded model it gives a different answer on 31 of the 300 test posts (notebook 07).
 
 The Mac can't run the 4-bit format Colab used (bitsandbytes needs an NVIDIA GPU), so round_to_4bit rounds
 the weights to the same 4-bit values and keeps them as 16-bit numbers. With that, the Mac gives the same
-answer as Colab on 299 of the 300 test posts (notebook 07).
+answer as Colab on all 300 test posts (notebook 07).
 """
 
 from pathlib import Path
@@ -21,7 +21,7 @@ from transformers import AutoModelForCausalLM
 from src.prompts import use_greedy_decoding
 
 QWEN = "Qwen/Qwen2.5-1.5B-Instruct"
-ADAPTER_DIR = Path(__file__).resolve().parents[1] / "models.nosync" / "lora_adapter"
+ADAPTER_DIR = Path(__file__).resolve().parents[1] / "models.nosync" / "lora_adapter_teacher"  # notebook 05c
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"  # MPS is the Apple Silicon GPU
 
 # The 16 values of NF4 ("4-bit NormalFloat"), the format bitsandbytes used on Colab. They are spaced
@@ -61,7 +61,7 @@ def load_base_model():
 
 
 def load_finetuned_model():
-    """The fine-tune as notebook 05 ran it: base weights rounded to 4 bits, float16 math, LoRA adapter on top.
+    """The fine-tune as notebook 05c ran it: base weights rounded to 4 bits, float16 math, LoRA adapter on top.
 
     Inside a `with model.disable_adapter():` block, the same model answers without the adapter.
     """

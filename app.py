@@ -2,7 +2,7 @@
 
 Run from the repo root:  uv run python app.py
 The app opens in the browser at http://127.0.0.1:7860 and runs only on this computer.
-It needs the fine-tuned adapter from notebook 05 in models.nosync/lora_adapter/ (see the README).
+It needs the fine-tuned adapter from notebook 05c in models.nosync/lora_adapter_teacher/ (see the README).
 """
 
 import html
@@ -33,15 +33,15 @@ MODELS = {
     "FinBERT": ("finbert", "BERT trained on financial news"),
     "CryptoBERT": ("cryptobert", "BERT trained on 2M posts from this dataset"),
     "Qwen few-shot": ("llm_fewshot", "1.5B LLM, prompted with 6 examples"),
-    "Qwen fine-tuned": ("llm_lora", "same LLM + LoRA adapter trained on 30k posts"),
+    "Qwen fine-tuned": ("llm_lora_teacher", "same LLM + LoRA, trained on 30k teacher-labeled posts"),
 }
 
-# Backup posts: test posts where the five models split three ways (found in notebook 07),
+# Backup posts: test posts where the models disagree (candidates found in notebook 07),
 # with a note on why each one is worth showing
 BACKUP_POSTS = {
     808656: "The slide 2 post. VADER counts \"funny\" and \"ready\" as positive; FinBERT shrugs.",
     1015993: "VADER reads \"lmfao\" as positive. FinBERT doesn't know \"pump and dump\".",
-    378305: "VADER gets this one: \"fud\" is in its word list. The fine-tune calls it bullish.",
+    378305: "Only FinBERT misses \"fud\". The first fine-tune, trained on author tags, called it bullish.",
     1095963: "Few-shot says bearish; the fine-tune and CryptoBERT read \"moon\" correctly.",
     929343: "A question, so neutral by hand. CryptoBERT and few-shot pick a side.",
     859318: "A plain post: VADER reads \"rest in peace\" as positive; the author is warning people.",
@@ -61,7 +61,7 @@ finbert = pipeline("text-classification", model="ProsusAI/finbert")
 cryptobert = pipeline("text-classification", model="ElKulako/cryptobert")
 
 # Two copies of Qwen, each set up exactly as it was evaluated (see src/qwen.py):
-# the base model in 16 bits (notebook 04), and the fine-tune on 4-bit-rounded weights (notebook 05)
+# the base model in 16 bits (notebook 04), and the fine-tune on 4-bit-rounded weights (notebook 05c)
 tokenizer = AutoTokenizer.from_pretrained(QWEN)
 base_model = load_base_model()
 finetuned_model = load_finetuned_model()
